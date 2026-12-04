@@ -17,11 +17,11 @@ const args = process.argv.slice(2)
 const SHARED = process.env.VOICE_SHARED || join(HERE, '..', '.leases')
 if (args[0] === '--list') {
   const files = existsSync(SHARED) ? readdirSync(SHARED).map(h => join(SHARED, h, 'status.jsonl')) : [join(HERE, 'tmp', 'status.jsonl')]
-  const lines = latestLines(files.flatMap(f => { try { return [readFileSync(f, 'utf8')] } catch { return [] } }))
+  const lines = latestLines(files.flatMap(f => { try { return [readFileSync(f, 'utf8')] } catch { return [] } }), Date.now(), true)
   for (const e of lines.sort((a, b) => b.waiting - a.waiting || b.at - a.at)) {
     console.log(`${e.waiting ? 'WAITING ' : ''}${e.topic} (${Math.round((Date.now() - e.at) / 60_000)} min ago): ${e.text}`)
   }
-  if (!lines.length) console.log('The status bank has nothing from the last 12 hours.')
+  if (!lines.length) console.log('The status bank has nothing from the last 12 hours, and nothing still waiting.')
   process.exit(0)
 }
 const waiting = args[0] === '--waiting'

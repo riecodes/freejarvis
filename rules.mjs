@@ -102,19 +102,20 @@ export function claimAt(text) {
 
 export const bankFile =(shared, host, here, exists) => exists(shared) ? `${shared}/${host}/status.jsonl` : `${here}/tmp/status.jsonl`
 
-// The newest line per topic across the machines' files' text.
-export function latestLines(files, now = Date.now()) {
+// The newest line per topic across the machines' files' text. keepWaiting: a line still waiting on the user stays however old.
+export function latestLines(files, now = Date.now(), keepWaiting = false) {
   const latest = new Map()
   for (const text of files) {
     for (const line of text.split('\n')) {
       let e
       try { e = JSON.parse(line) } catch { continue }
       const at = Date.parse(e.at)
-      if (!e.topic || !e.text || !at || now - at > BANK_HOURS * 3600_000) continue
+      if (!e.topic || !e.text || !at) continue
       if (!latest.has(e.topic) || latest.get(e.topic).at < at) latest.set(e.topic, { ...e, at })
     }
   }
-  return [...latest.values()]
+  // the window applies to each topic's newest line, so an old waiting line can't resurface behind a newer finished one
+  return [...latest.values()].filter(e => now - e.at <= BANK_HOURS * 3600_000 || (keepWaiting && e.waiting))
 }
 
 // The line this question is about: a word of its topic, or two of its words. Otherwise none, and the orch answers.
