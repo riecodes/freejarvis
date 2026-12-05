@@ -14,6 +14,8 @@ import { fileURLToPath } from 'node:url'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
+import { goalOf, guide } from './guide.mjs'
+import { fast, warm } from './local.mjs'
 import { AGES, ageWords, asksForHeld, asksSomething, asksWaiting, asksYesNo, bankFile, claimAt, leadFor, midTitle, withTitle, isAnswer, isFiller, isLong, isLooking, latestLines, matchLine, shortlist, verbFor, waitingWords, withFacts, yesNoLead } from './rules.mjs'
 
 const HERE = fileURLToPath(new URL('.', import.meta.url))
@@ -292,6 +294,18 @@ async function route(text) {
     return answer("Hello, I'm Jarvis, and I can hear you. What do you need?")
   }
   if (isAnswer(text)) return toBoss(text)
+  // "Show me how to ...": the on-screen guide (guide.mjs), which speaks each step itself.
+  const goal = process.platform === 'win32' && env.LOCAL !== 'off' ? goalOf(text) : ''
+  if (goal) return (show('route', { kind: 'guide', p: 1, ms: 0 }), void guide(goal, { say: line => answer(line), log }).catch(e => log(`guide: ${e.message}`)))
+  // Simple commands and saved steps, on this PC with the local model (local.mjs); what it can't finish, the orch does.
+  if (env.LOCAL !== 'off') {
+    const t = Date.now(), done = await fast(text, log)
+    if (done) show('route', { kind: 'local', p: 1, ms: Date.now() - t })
+    if (done?.say) return answer(done.say)
+    if (done?.note) return toBoss(`${text}
+
+${done.note}`)
+  }
   const key = secret('TYPESAFE_API_KEY')
   const bank = notes()
   // More than one folder: Jev also hears what the others are about, by their names.
@@ -635,6 +649,7 @@ function openWindow(show = false) {
   return true
 }
 if (env.VOICE_WINDOW !== 'off') openWindow()
+if (env.LOCAL !== 'off') warm().then(ok => log(`local: ${ok ? 'model loaded' : 'no local model, simple commands go to the orch'}`))
 
 // The window's settings: the only names it can change, and what each may be. Saved in .env, so they last, and passed to
 // the listener at once. Never any other line of .env, and keys are never read out.
@@ -645,6 +660,7 @@ const SETTINGS = [
   { key: 'FOLLOWUP_SECONDS', label: 'Listening window', min: 0, max: 120, fallback: '8' },
   { key: 'CLOSING_CUT', label: 'Send when you sound done', options: ['on', 'off'] },
   { key: 'FAST_END', label: 'Send when your words are whole', options: ['on', 'off'], fallback: 'off' },
+  { key: 'LOCAL', label: 'Simple commands on this PC', options: ['on', 'off'] },  // local.mjs, with Gemma on Ollama
   { key: 'REMINDERS', label: 'Reminders', options: ['on', 'off'] },
   { key: 'HIDE_FROM_SHARES', label: 'Hide from screen shares', options: ['on', 'off'], fallback: 'off' },  // read by window/main.cjs
   { key: 'CLAP', label: 'Clap twice to wake it', options: ['on', 'off'], fallback: 'off' },

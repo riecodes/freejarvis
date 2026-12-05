@@ -56,6 +56,14 @@ Claude Code's computer use is macOS-only in the CLI, so on Windows you look and 
 - `focus <part of a title>`, `windows` (lists windows), `click <x> <y>`.
 - `shot` saves a screenshot to `../tmp/screen.png`; Read it to see the screen. Click coordinates are the
   screenshot's pixels.
+- `controls [@ <title>]` lists the window's named controls (`Button | Save | x,y,w,h`), and `press <name> [@ <title>]`
+  presses one by its name, through Windows UI Automation. Try these before a screenshot: they are faster, cost no
+  image, and don't miss. Without `@ <title>` they use the window in front.
+- `media <play|next|prev|stop|mute|up|down>` sends the media and volume keys.
+
+Simple commands ("open Spotify", "next song", "press Save") are often done before they reach you, by a local model
+on this PC, and answered by the voice itself. When a request ends with "(From the voice: the local model ran ... and
+... failed ...)", those steps already ran up to the one that failed: finish the request from there.
 
 Run each step only if the one before it succeeded, and look with `shot` when you are not sure where
 the focus is: typed text goes to whatever window is in front. Notepad on Windows 11 reopens the user's

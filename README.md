@@ -21,6 +21,15 @@ says English words), and so does the pro voice. When a terminal finishes, Jarvis
 
 ## What's new
 
+- **Simple commands run on this PC, for free.** "Open Spotify", "next song", "turn the volume down", "press Save": a
+  local Gemma model (on Ollama) picks the steps and `gui.ps1` runs them, with no turn of Jarvis and no subscription.
+  Buttons are pressed by their names, through Windows UI Automation, not found in screenshots. Say "save that as music
+  time", and later "do music time" runs the same steps again with no model at all. Anything else goes to Jarvis as
+  before. See "Simple commands on this PC" below.
+- **"Show me how to ..." points at the button.** Say "show me how to turn on word wrap" and a small knot flies over the
+  app, lassos the one control to use next, and Jarvis says why; click it and the next step follows. At the end, Keep
+  remembers the steps: next time each one shows only a ring, and "do turn on word wrap" presses them for you. Adapted
+  from [Nus Companion](https://github.com/potlakai/nus-desktop) (MIT), here on UI Automation and the local model.
 - **It greets you and sets itself up.** On the first start Jarvis introduces itself out loud, then asks a few questions
   one at a time: how to address you (sir, madam, your first name, or nothing), whether talking over it stops it, the
   chimes, the spoken greeting, clap to wake, and voice data. Answer by voice or click the buttons in the window. Each
@@ -195,6 +204,65 @@ it without the mic: `curl -d "status" http://127.0.0.1:8790/heard`.
 Every request Jarvis gets ends with the board in parentheses (this PC's sessions and the newest progress lines), so
 it can answer without a lookup of its own.
 
+## Simple commands on this PC (optional, free)
+
+Jarvis answers everything with a turn of a Claude Code session, which takes a few seconds and counts against your plan.
+Short commands for Windows apps don't need that: with [Ollama](https://ollama.com) and Gemma on this PC, `local.mjs`
+does them itself.
+
+```powershell
+winget install Ollama.Ollama
+ollama pull gemma4:e2b-it-qat     # or gemma4:e4b-it-qat: better judgment, slower (LOCAL_MODEL= in .env)
+```
+
+Restart Jarvis and say "Hey Jarvis, open Notepad and type hello". Only requests that start like a command reach the
+model ("open", "type", "press", "click", "switch to", "play", "pause", "next", "volume", "mute"...), and never one about
+terminals, sessions, workers or code: those stay Jarvis's. The model calls one or more of six tools (open an app, focus
+a window, type, send keys, press a named control, media keys), and its replies are checked before anything runs: it
+can't start a shell or an interpreter, and only opens web addresses. When it isn't sure, it passes and Jarvis answers as
+before; when a step fails, Jarvis gets the request with what already ran, and finishes it. Nothing runs that you
+didn't say: typed text must be words you said, and every app, window and button it names must share a word with your
+request, so "open the email from my boss and reply" goes to Jarvis instead of an invented reply.
+
+- **Saved steps.** After a command, "save that as <name>" keeps its steps in `tmp\steps.json`. "Do <name>", "run
+  <name>", or the name alone runs them again, without the model.
+- **Off:** Settings > Simple commands on this PC, or `LOCAL=off` in `.env`. Without Ollama running, it stays out of the way.
+- **Your GPU.** Kokoro and Gemma share it, and Ollama puts what doesn't fit on the processor by itself. Measured on a
+  GTX 1650 with 4 GB, Kokoro on the GPU, warm:
+
+  | Model | Loaded | On the GPU | One command | First load |
+  |---|---|---|---|---|
+  | `gemma4:e2b-it-qat` (default) | 4.0 GB | 38% | 0.5 to 1.2 s | about 70 s |
+  | `gemma4:e4b-it-qat` | 6.2 GB | 24% | 3 to 9 s | about 90 s |
+
+  Neither fits whole next to Kokoro, and moving Kokoro to the processor wouldn't make E4B fit, so E2B is the default.
+  The model stays loaded for 30 minutes after each use, and Jarvis loads it when it starts.
+
+`gui.ps1` learned these, for the local model and for Jarvis alike: `controls [@ <title>]` lists a window's named
+controls with their places, `press <name> [@ <title>]` presses one, `find <name> [@ <title>]` gives its rect, `media
+<play|next|prev|stop|mute|up|down>` sends the media keys, and `watch` prints every left click.
+
+## "Show me how to ..." (on-screen guide, free)
+
+Say "show me how to ...", "show me where ...", "guide me through ..." or "walk me through ..." with the app in front.
+`guide.mjs` lists that window's controls (`gui.ps1 controls`), the local model picks the one to use next, and an overlay
+(`window/overlay`) flies the knot to it, draws a box around it and shows one short line, which Jarvis also says. Click
+that control (or Next) and it looks again for the next step; Escape stops. Nothing is clicked for you, and no
+screenshot leaves this PC or reaches any model.
+
+At the end, "Remember this for next time?": Keep saves the walkthrough in `tmp\walkthroughs.json` for that app. The
+next time you ask the same thing in the same app, each step shows only a ring, found by its name with no model call, and
+"do <the same goal>" presses the controls by itself (saved steps, above). "How do I ..." isn't a trigger, since it is as
+often a question for Jarvis.
+
+A small model is a modest guide: it does well when the control is in sight or one menu away, and loses its way on long
+or unusual paths. When it can't tell, it says what to look for instead of pointing. It needs the window installed
+(`npm install --prefix window`) and Ollama as above.
+
+The overlay, the knot and the strand are adapted from [Nus Companion](https://github.com/potlakai/nus-desktop) by
+Pranav Desu, under the MIT license (`window/overlay/LICENSE-nus.txt`). Nus finds targets with Gemini on a screenshot;
+here they come from UI Automation, so it runs offline and free.
+
 ## Near real-time (prototype, optional, paid)
 
 `realtime.py` swaps the slowest parts: OpenAI's Realtime API hears when you finished, instead of 5 seconds of quiet, and
@@ -290,6 +358,8 @@ the newest reply's buttons work, until you answer it (by voice, typing or a clic
 
 ```
 mic -> listener.py (openWakeWord "hey Jarvis", Silero VAD, Groq whisper-large-v3-turbo)
+    -> local.mjs, Gemma on Ollama -> gui.ps1  "open Spotify", "next song" (done here, no turn of Jarvis)
+    -> guide.mjs, Gemma + window/overlay      "show me how to ..." (points, you click)
     -> voice.mjs, a Claude Code channel -> Jarvis session
 Jarvis -> SendMessage to t2                  "tell terminal 2 ..."
      -> ListAgents, then the idle one      "give this to whoever is free ..."
@@ -306,7 +376,8 @@ Jarvis -> SendMessage to t2                  "tell terminal 2 ..."
   holds freejarvis. Claude Code's own messaging between sessions carries the requests; no
   keystrokes are sent to them.
 - **Windows apps:** Claude Code's computer use runs only on macOS in the CLI, so Jarvis uses
-  `gui.ps1` instead: screenshots to look, and app launch, typing, keys, and clicks to act.
+  `gui.ps1` instead: named controls through UI Automation, or screenshots, to look, and app launch, typing, keys, and
+  clicks to act.
 - **Typed requests** work too: `curl -d "tell terminal 2 to run the tests" http://127.0.0.1:8790/`.
   Everything heard and said is logged to `tmp\voice.log`. A POST is refused (403) unless its Host is
   `127.0.0.1:8790` and it has no Origin header (curl, scripts) or its own, so a web page can't send Jarvis text.
@@ -543,6 +614,10 @@ for whoever is free, opening a terminal, Notepad, and a spoken reply. Clips are 
 no microphone is needed. It starts Jarvis and two workers if they are missing and closes what
 it opened.
 
+`node check_local.mjs` checks the simple commands with a stand-in for Ollama and for `gui.ps1`, so nothing is pressed;
+`node check_local.mjs live` asks the real model too and prints how long each answer took. `node window/overlay/check.mjs`
+draws the guide overlay on the desktop and checks each frame.
+
 ## Needs
 
 - Windows 10 or 11 with Windows Terminal and a microphone, or macOS with Terminal (untested)
@@ -565,13 +640,17 @@ freejarvis/
   voiceprint.py  voice match: makes your voiceprint, and scores each request against it
   spawn.ps1      opens worker terminals t1 to t6 in their grid cells
   spawn.sh       the same on macOS, without the grid
-  gui.ps1        screenshots, typing, keys, and clicks for Windows apps
+  gui.ps1        screenshots, UI Automation controls, typing, keys, clicks, and media keys for Windows apps
+  local.mjs      simple commands with a local Gemma model, and saved steps
+  guide.mjs      "show me how to ...": the next control, picked by the local model, shown by the overlay
   start.ps1      starts Jarvis (start.sh on macOS)
   setup.ps1      one-time setup, safe to re-run (setup.sh on macOS)
   window/        optional Electron window; voice.mjs serves its page and events
+  window/overlay/  the guide's click-through overlay (knot, strand, box or ring), adapted from Nus Companion
   check_jarvis.py  end-to-end check
+  check_local.mjs  the local model's rules, guards and saved steps, with stand-ins
 ```
 
 ## License
 
-MIT
+MIT. `window/overlay` is adapted from Nus Companion, Copyright (c) 2026 Pranav Desu, MIT (`window/overlay/LICENSE-nus.txt`).

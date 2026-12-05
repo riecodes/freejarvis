@@ -64,6 +64,9 @@ for (const t of ['Sir, done.', 'Done, sir.', 'Yes sir, it works.']) assert.stric
 assert.strictEqual(withTitle('Done.', ''), 'Done.')
 assert.strictEqual(withTitle('The vlog is rendering.', 'Sir'), withTitle('The vlog is rendering.', 'Sir'))
 
+// No request here may reach the local model, the user's saved steps, or press anything on this desktop (check_local.mjs).
+process.env.OLLAMA_URL = 'http://127.0.0.1:9'
+process.env.LOCAL_STEPS = 'nowhere/steps.json'
 const PORT = Number(process.env.CHECK_PORT) || 8797  // CHECK_PORT: another app holds 8797 to 8799 (a wrangler dev server)
 const HERE = fileURLToPath(new URL('.', import.meta.url))
 const TMP = join(HERE, 'tmp', 'check')

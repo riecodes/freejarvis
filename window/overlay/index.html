@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<!-- Ported from Nus Companion (https://github.com/potlakai/nus-desktop, companion/renderer/index.html and styles.css), MIT License, Copyright (c) 2026 Pranav Desu. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Jarvis overlay</title>
+<style>
+  /* Nus look: glass bubbles, guide accent #7890FF. The page is transparent, so only what is drawn shows. */
+  :root {
+    --thread-accent: #7890FF; --knot-accent: #d6dbea; --cobalt: #506CFF;
+    --tx-1: #f3f0e8; --tx-2: rgba(243,240,232,.72);
+    --font: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
+  #strand-layer { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; pointer-events: none; }
+  /* Kept on screen but invisible when off: a display:none canvas would be measured at 0px by the Knot. */
+  #knot-canvas { position: fixed; width: 360px; height: 360px; pointer-events: none; transition: opacity 260ms ease; }
+  #knot-canvas.off { opacity: 0; }
+  .hidden { display: none !important; }
+  .glass {
+    position: fixed; z-index: 6;
+    background: linear-gradient(150deg, rgba(18,20,31,.95), rgba(8,10,18,.92));
+    border: 1px solid rgba(242,239,230,.13); border-radius: 14px;
+    box-shadow: 0 18px 42px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.07);
+    color: var(--tx-1); font-family: var(--font);
+    animation: fadeUp 200ms ease both;
+  }
+  #guide-bubble { max-width: 288px; padding: 10px 13px 9px; font-size: 13.5px; line-height: 1.42; }
+  .gb-kicker { margin-bottom: 5px; color: var(--thread-accent); font: 700 8.5px/1 var(--font); letter-spacing: .16em; text-transform: uppercase; }
+  .gb-kicker:empty { display: none; }
+  .gb-actions { display: flex; gap: 6px; margin-top: 8px; }
+  .gb-actions:empty { display: none; }
+  .gb-actions button, #keep-chip button {
+    border: 1px solid rgba(242,239,230,.14); border-radius: 999px; padding: 5px 11px;
+    background: rgba(255,255,255,.06); color: var(--tx-2); font: 600 11.5px var(--font); cursor: pointer;
+    pointer-events: auto;
+  }
+  .gb-actions button.primary { background: var(--thread-accent); border-color: transparent; color: #0B1020; }
+  #keep-chip { display: flex; align-items: center; gap: 8px; padding: 7px 8px 7px 13px; border-radius: 999px; font-size: 12.5px; }
+  #keep-chip button { border: 0; padding: 5px 11px; font: 600 12px var(--font); }
+  #keep-yes { background: var(--cobalt); color: #fff; }
+  #keep-no { background: rgba(255,255,255,.08); color: var(--tx-2); }
+  #caption { padding: 7px 13px; border-radius: 999px; font-size: 12.5px; white-space: nowrap; }
+  @keyframes fadeUp { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+  @media (prefers-reduced-motion: reduce) {
+    .glass { animation: none; }
+    #knot-canvas { transition: none; }
+  }
+</style>
+</head>
+<body>
+  <canvas id="strand-layer" aria-hidden="true"></canvas>
+  <canvas id="knot-canvas" class="off" aria-hidden="true"></canvas>
+
+  <div id="guide-bubble" class="glass hidden" role="status">
+    <div class="gb-kicker" id="gb-kicker"></div>
+    <div id="gb-text"></div>
+    <div class="gb-actions" id="gb-actions"></div>
+  </div>
+  <div id="keep-chip" class="glass hidden" role="dialog" aria-label="Remember this for next time?">
+    <span id="keep-text">Remember this for next time?</span>
+    <button id="keep-yes" type="button">Keep</button>
+    <button id="keep-no" type="button">Skip</button>
+  </div>
+  <div id="caption" class="glass hidden" role="status"></div>
+
+  <script src="knot.js"></script>
+  <script src="strand.js"></script>
+  <script src="overlay.js"></script>
+</body>
+</html>
