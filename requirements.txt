@@ -12,3 +12,7 @@ winrt-runtime>=2.3; sys_platform == "win32"
 winrt-Windows.Foundation>=2.3; sys_platform == "win32"
 winrt-Windows.Foundation.Collections>=2.3; sys_platform == "win32"
 winrt-Windows.Media.Control>=2.3; sys_platform == "win32"
+# Local speech to text (listener.py): faster-whisper on the GPU through cuBLAS, the CPU if that fails
+faster-whisper>=1.2
+tokenizers<0.23
+nvidia-cublas-cu12; sys_platform == "win32"

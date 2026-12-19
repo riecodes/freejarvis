@@ -38,7 +38,7 @@ and writes one JSON event per stdout line:
 
 Everything but speech to text runs on the CPU: openWakeWord (its own hey_jarvis, plus a verifier trained on the
 user's voice, once trained), Silero VAD to hear when a request ends, and Kokoro 82M for
-the voice. Speech to text is Groq's whisper-large-v3-turbo, which handles Tagalog and Taglish.
+the voice. Speech to text is faster-whisper (small, multilingual) on this PC's GPU, which handles English and Taglish with no key or limit; Groq's whisper-large-v3-turbo is the opt-in fast path (STT_FIRST=groq) and goes local on any error.
 
 The pro voice is a separate, private repo (projarvis). With JARVIS_PRO set to its folder, its engine.py hears and
 speaks instead (see pro()); if it fails (no credits, no internet), that request falls back to Groq and Kokoro.
@@ -1137,8 +1137,8 @@ def transcribe(clip: np.ndarray, timeout: int = 600) -> str:
             return text
         except Exception as e:
             emit("error", message=f"Pro speech to text failed, trying Groq: {e}")
-    j = groq_json(clip, timeout)
-    heard_how = {"engine": "groq", "language": j.get("language"),
+    j, engine = stt_json(clip, timeout)
+    heard_how = {"engine": engine, "language": j.get("language"),
                  "segments": [{k: s.get(k) for k in ("text", "avg_logprob", "compression_ratio", "no_speech_prob")}
                               for s in j.get("segments", [])]}
     heard_first = next((w.get("start") for w in j.get("words", [])), None)
@@ -1169,6 +1169,68 @@ def groq_room(spare: int) -> bool:
     listener's own calls count."""
     now = time.monotonic()
     return sum(now - t < 60 for t in groq_calls) < GROQ_LIMIT - spare
+
+
+STT_MODEL = os.environ.get("STT_MODEL", "small")  # multilingual (English, Tagalog, Taglish); "base" is faster, "medium" better
+STT_LANGS = ("en", "tl")  # a noisy clip's detected language is picked from these, never Russian or Japanese
+
+
+_model_lock = threading.Lock()
+_model = None
+
+
+def local_model():
+    """Loaded once, also when the start-up thread and a first request ask together."""
+    global _model
+    with _model_lock:
+        if _model is None:
+            _model = _load_local()
+        return _model
+
+
+def _load_local():
+    """faster-whisper on the GPU in int8_float16 (about 0.5 GB), else the CPU in int8 (6 to 80 s a clip when the PC is
+    busy, so only a fallback). No key, no limit, no network. The GPU needs cuBLAS: the nvidia-cublas-cu12 wheel."""
+    from faster_whisper import WhisperModel
+
+    bins = Path(sys.prefix) / "Lib" / "site-packages" / "nvidia" / "cublas" / "bin"
+    if bins.is_dir():
+        os.environ["PATH"] = f"{bins}{os.pathsep}{os.environ['PATH']}"
+    try:
+        model = WhisperModel(STT_MODEL, device="cuda", compute_type="int8_float16")
+        model.detect_language(np.zeros(16000, dtype=np.float32))  # a missing cuBLAS or no free memory fails here, not mid-request
+        return model
+    except Exception as e:
+        emit("error", message=f"Local speech to text on the CPU, the GPU said: {e}")
+        return WhisperModel(STT_MODEL, device="cpu", compute_type="int8", cpu_threads=4)
+
+
+def local_json(clip: np.ndarray, timeout: int = 600) -> dict:
+    """The clip heard on this PC, in the shape groq_json gives (language, segments, words)."""
+    model, audio = local_model(), clip.astype(np.float32) / 32768
+    probs = dict(model.detect_language(audio)[2])
+    lang = max(STT_LANGS, key=lambda l: probs.get(l, 0))
+    segs, _ = model.transcribe(audio, language=lang, initial_prompt=VOCAB, beam_size=1, temperature=0.0,
+                               word_timestamps=True, condition_on_previous_text=False)
+    segs = list(segs)
+    return {"language": lang,
+            "segments": [{"text": s.text, "avg_logprob": s.avg_logprob, "compression_ratio": s.compression_ratio,
+                          "no_speech_prob": s.no_speech_prob} for s in segs],
+            "words": [{"word": w.word, "start": w.start, "end": w.end} for s in segs for w in s.words or []]}
+
+
+GROQ_OFF_UNTIL = 0.0  # after a Groq failure, requests go local until then
+
+
+def stt_json(clip: np.ndarray, timeout: int = 600) -> tuple[dict, str]:
+    """A request's words: Groq when it has a key and is not cooling down, else (or on any error, with no sound) this PC."""
+    global GROQ_OFF_UNTIL
+    if os.environ.get("GROQ_API_KEY") and os.environ.get("STT_FIRST", "local") == "groq" and time.monotonic() > GROQ_OFF_UNTIL:
+        try:
+            return groq_json(clip, min(timeout, 8)), "groq"
+        except Exception:
+            GROQ_OFF_UNTIL = time.monotonic() + 120
+    return local_json(clip, timeout), "local"
 
 
 def groq_json(clip: np.ndarray, timeout: int = 600) -> dict:
@@ -2651,6 +2713,7 @@ def main(commands: list[str]) -> None:
             events.put(("command", line.strip(), 0))
         events.put(("command", "quit", 0))  # the pipe closed: the boss has exited
 
+    threading.Thread(target=local_model, daemon=True).start()  # the first request must not wait 8 s for the model
     threading.Thread(target=read_commands, daemon=True).start()
     ears = Ears()
     ears.came_back()

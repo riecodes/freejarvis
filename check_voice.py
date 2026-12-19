@@ -827,8 +827,26 @@ def again() -> None:
     assert e.last_line == "The first line."
 
 
+def stt_fallback() -> None:
+    """Local ears by default. With STT_FIRST=groq, Groq answers; a 429 or any error goes local at once, and Groq rests."""
+    clip, local = np.zeros(3), {"segments": [], "language": "en"}
+    with mock.patch.object(listener, "local_json", return_value=local) as lo, \
+            mock.patch.object(listener, "groq_json", side_effect=RuntimeError("429")) as gr:
+        with mock.patch.dict(os.environ, {"GROQ_API_KEY": "k", "STT_FIRST": "local"}):
+            assert listener.stt_json(clip) == (local, "local") and not gr.called
+        with mock.patch.dict(os.environ, {"GROQ_API_KEY": "k", "STT_FIRST": "groq"}):
+            listener.GROQ_OFF_UNTIL = 0.0
+            assert listener.stt_json(clip) == (local, "local") and gr.call_count == 1
+            assert listener.stt_json(clip) == (local, "local") and gr.call_count == 1  # resting: not asked again
+            listener.GROQ_OFF_UNTIL = 0.0
+    with mock.patch.object(listener, "groq_json", return_value={"segments": []}), \
+            mock.patch.dict(os.environ, {"GROQ_API_KEY": "k", "STT_FIRST": "groq"}):
+        assert listener.stt_json(clip)[1] == "groq"
+    listener.GROQ_OFF_UNTIL = 0.0
+
+
 def pro_seam() -> None:
-    """No JARVIS_PRO: Groq hears and Kokoro speaks. JARVIS_PRO naming a folder loads its engine.py, which hears and speaks,
+    """No JARVIS_PRO: this PC (faster-whisper) hears and Kokoro speaks. JARVIS_PRO naming a folder loads its engine.py, which hears and speaks,
     and every engine failure (load, ears, voice) falls back to the free path for that request."""
     with mock.patch.dict(os.environ, {"JARVIS_PRO": "", "VOICE": "bm_george"}):
         assert listener.pro() is None and listener.voice_key() == "kokoro_bm_george"
@@ -848,13 +866,13 @@ def pro_seam() -> None:
             "def live_words(): return 'live'\n", encoding="utf-8")
         listener.load_pro.cache_clear()
         with mock.patch.dict(os.environ, {"JARVIS_PRO": folder, "VOICE": "bm_george"}), \
-                mock.patch.object(listener, "emit"), mock.patch.object(listener, "groq_json", return_value={"segments": []}):
+                mock.patch.object(listener, "emit"), mock.patch.object(listener, "local_json", return_value={"segments": []}):
             p = listener.pro()
             assert p is listener.pro() and p.L is listener  # loaded once, with the listener's helpers
             assert listener.voice_key() == "fake_v" and listener.live_words() == "live"
             assert listener.transcribe(np.zeros(3)) == "pro heard" and listener.heard_how["helper"] == listener.RATE
             assert listener.heard_first == 0.25
-            assert listener.transcribe(None) == "" and listener.heard_how["engine"] == "groq"  # ears down: Groq
+            assert listener.transcribe(None) == "" and listener.heard_how["engine"] == "local"  # ears down: this PC
             e = ears()
             e.banked = {}
             del e.speech
@@ -2221,6 +2239,7 @@ def main() -> None:
     fast_end()
     story()
     voice_match()
+    stt_fallback()
     pro_seam()
     print("ok")
 
