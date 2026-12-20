@@ -125,7 +125,7 @@ If you would rather do it by hand:
    360 MB). With an NVIDIA graphics card it also installs the GPU build of ONNX Runtime, so the
    voice speaks in about half a second instead of two (that needs the CUDA toolkit and cuDNN;
    without them it runs on the processor).
-3. **Add your Groq key (optional).** Speech to text runs on this PC (faster-whisper `small`, GPU with cuBLAS, else CPU), so no key is needed; set `STT_FIRST=groq` to try Groq first (any error falls back to local). Get a free key at <https://console.groq.com/keys> (no card needed) and
+3. **Add your Groq key (optional).** Speech to text runs on this PC (faster-whisper `large-v3-turbo`, GPU with cuBLAS (about 1 GB), else `small` on the CPU; `STT_MODEL=small` is lighter), so no key is needed; set `STT_FIRST=groq` to try Groq first (any error falls back to local). Get a free key at <https://console.groq.com/keys> (no card needed) and
    put it in `.env`: `GROQ_API_KEY=gsk_...`. Run `setup.ps1` again until it says "Voice packages and models are ready".
 4. **Start Jarvis.** Tell Claude "start Jarvis from <this folder>" (or run `powershell -ExecutionPolicy Bypass -File start.ps1`). The very first time,
    the new window asks whether you trust the folder: pick **Yes, I trust this folder** (once; "No,

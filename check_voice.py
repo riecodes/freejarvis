@@ -450,7 +450,7 @@ def name_needed() -> None:
         e.oww.predict = lambda _: {"jarvis": score}
         e.recent = listener.deque(maxlen=listener.NAME_ROLL)
 
-        def stt(clip, timeout=600):
+        def stt(clip, timeout=600, name=False):
             assert timeout == listener.NAME_TIMEOUT and len(clip) == listener.CHUNK
             if isinstance(said, Exception):
                 raise said
@@ -503,7 +503,7 @@ def name_first() -> None:
         e.need_name, e.next_name = True, 0.0
         e.recent = listener.deque([chunk] * 10, maxlen=listener.NAME_ROLL)
 
-        def stt(clip, timeout=600):
+        def stt(clip, timeout=600, name=False):
             heard.append(len(clip))
             return said
         with mock.patch.object(listener, "in_call", lambda: call), mock.patch.object(listener, "transcribe", stt), \

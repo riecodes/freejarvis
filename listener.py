@@ -38,7 +38,7 @@ and writes one JSON event per stdout line:
 
 Everything but speech to text runs on the CPU: openWakeWord (its own hey_jarvis, plus a verifier trained on the
 user's voice, once trained), Silero VAD to hear when a request ends, and Kokoro 82M for
-the voice. Speech to text is faster-whisper (small, multilingual) on this PC's GPU, which handles English and Taglish with no key or limit; Groq's whisper-large-v3-turbo is the opt-in fast path (STT_FIRST=groq) and goes local on any error.
+the voice. Speech to text is faster-whisper (large-v3-turbo, multilingual; small on the CPU) on this PC's GPU, which handles English and Taglish with no key or limit; Groq's whisper-large-v3-turbo is the opt-in fast path (STT_FIRST=groq) and goes local on any error.
 
 The pro voice is a separate, private repo (projarvis). With JARVIS_PRO set to its folder, its engine.py hears and
 speaks instead (see pro()); if it fails (no credits, no internet), that request falls back to Groq and Kokoro.
@@ -744,7 +744,7 @@ def name_check(clip: np.ndarray) -> tuple[bool, str]:
     """The wake word model fires on sounds like it: a bare "hey" at 0.26 on the real mic, "Hey Travis" up to 0.94 in a test
     voice. So speech to text must hear the name too. If it can't answer, wake: a lost request is worse than a false wake."""
     try:
-        said = transcribe(clip, NAME_TIMEOUT)
+        said = transcribe(clip, NAME_TIMEOUT, name=True)
     except Exception as e:
         emit("status", text=f"Couldn't check the wake word's words, so waking anyway: {e}")
         return True, ""
@@ -1126,7 +1126,7 @@ def voice_key() -> str:
     return "kokoro_" + (os.environ.get("VOICE") or "bm_george")
 
 
-def transcribe(clip: np.ndarray, timeout: int = 600) -> str:
+def transcribe(clip: np.ndarray, timeout: int = 600, name: bool = False) -> str:
     """The pro engine's ears when on, else (or when they fail) Groq. Both detect English, Tagalog and Taglish.
     What the engine said about the clip stays in heard_how, for keep_clip, and when its first word began in heard_first."""
     global heard_how, heard_first
@@ -1137,7 +1137,7 @@ def transcribe(clip: np.ndarray, timeout: int = 600) -> str:
             return text
         except Exception as e:
             emit("error", message=f"Pro speech to text failed, trying Groq: {e}")
-    j, engine = stt_json(clip, timeout)
+    j, engine = stt_json(clip, timeout, name)
     heard_how = {"engine": engine, "language": j.get("language"),
                  "segments": [{k: s.get(k) for k in ("text", "avg_logprob", "compression_ratio", "no_speech_prob")}
                               for s in j.get("segments", [])]}
@@ -1171,7 +1171,8 @@ def groq_room(spare: int) -> bool:
     return sum(now - t < 60 for t in groq_calls) < GROQ_LIMIT - spare
 
 
-STT_MODEL = os.environ.get("STT_MODEL", "small")  # multilingual (English, Tagalog, Taglish); "base" is faster, "medium" better
+STT_MODEL = os.environ.get("STT_MODEL", "large-v3-turbo")  # multilingual (English, Tagalog, Taglish), the model Groq ran; on the GPU only
+STT_CPU_MODEL = "small"  # the CPU fallback: turbo takes minutes a clip there
 STT_LANGS = ("en", "tl")  # a noisy clip's detected language is picked from these, never Russian or Japanese
 
 
@@ -1189,7 +1190,7 @@ def local_model():
 
 
 def _load_local():
-    """faster-whisper on the GPU in int8_float16 (about 0.5 GB), else the CPU in int8 (6 to 80 s a clip when the PC is
+    """faster-whisper on the GPU in int8_float16 (about 1 GB for turbo), else the CPU in int8 (6 to 80 s a clip when the PC is
     busy, so only a fallback). No key, no limit, no network. The GPU needs cuBLAS: the nvidia-cublas-cu12 wheel."""
     from faster_whisper import WhisperModel
 
@@ -1202,16 +1203,25 @@ def _load_local():
         return model
     except Exception as e:
         emit("error", message=f"Local speech to text on the CPU, the GPU said: {e}")
-        return WhisperModel(STT_MODEL, device="cpu", compute_type="int8", cpu_threads=4)
+        return WhisperModel(STT_CPU_MODEL, device="cpu", compute_type="int8", cpu_threads=4)
 
 
-def local_json(clip: np.ndarray, timeout: int = 600) -> dict:
-    """The clip heard on this PC, in the shape groq_json gives (language, segments, words)."""
+def local_json(clip: np.ndarray, timeout: int = 600, name: bool = False) -> dict:
+    """The clip heard on this PC, in the shape groq_json gives (language, segments, words). name: the wake word's own clip,
+    English with a prompt of just the name (the long vocabulary made every one of them "Thank you."), and one pass, not two."""
     model, audio = local_model(), clip.astype(np.float32) / 32768
-    probs = dict(model.detect_language(audio)[2])
-    lang = max(STT_LANGS, key=lambda l: probs.get(l, 0))
-    segs, _ = model.transcribe(audio, language=lang, initial_prompt=VOCAB, beam_size=1, temperature=0.0,
-                               word_timestamps=True, condition_on_previous_text=False)
+    # This mic is quiet (speech peaks at 300 to 1500 of 32768, measured 2026-12-20): lift it, or small and short clips come back empty.
+    if 0 < (peak := float(np.abs(audio).max())) < 0.6:
+        audio = audio * min(0.7 / peak, 100)
+    # One encoder pass: language auto-detected, and only a language outside STT_LANGS (Russian from noise) is run again.
+    segs, info = model.transcribe(audio, language="en" if name else None, initial_prompt="Hey Jarvis." if name else VOCAB,
+                                  beam_size=1, temperature=0.0, word_timestamps=True, condition_on_previous_text=False)
+    lang = info.language
+    if lang not in STT_LANGS:
+        probs = dict(info.all_language_probs or [])
+        lang = max(STT_LANGS, key=lambda l: probs.get(l, 0))
+        segs, _ = model.transcribe(audio, language=lang, initial_prompt=VOCAB, beam_size=1, temperature=0.0,
+                                   word_timestamps=True, condition_on_previous_text=False)
     segs = list(segs)
     return {"language": lang,
             "segments": [{"text": s.text, "avg_logprob": s.avg_logprob, "compression_ratio": s.compression_ratio,
@@ -1222,7 +1232,7 @@ def local_json(clip: np.ndarray, timeout: int = 600) -> dict:
 GROQ_OFF_UNTIL = 0.0  # after a Groq failure, requests go local until then
 
 
-def stt_json(clip: np.ndarray, timeout: int = 600) -> tuple[dict, str]:
+def stt_json(clip: np.ndarray, timeout: int = 600, name: bool = False) -> tuple[dict, str]:
     """A request's words: Groq when it has a key and is not cooling down, else (or on any error, with no sound) this PC."""
     global GROQ_OFF_UNTIL
     if os.environ.get("GROQ_API_KEY") and os.environ.get("STT_FIRST", "local") == "groq" and time.monotonic() > GROQ_OFF_UNTIL:
@@ -1230,7 +1240,7 @@ def stt_json(clip: np.ndarray, timeout: int = 600) -> tuple[dict, str]:
             return groq_json(clip, min(timeout, 8)), "groq"
         except Exception:
             GROQ_OFF_UNTIL = time.monotonic() + 120
-    return local_json(clip, timeout), "local"
+    return local_json(clip, timeout, name), "local"
 
 
 def groq_json(clip: np.ndarray, timeout: int = 600) -> dict:
@@ -1417,7 +1427,8 @@ def live_words(spare: int = LIVE_SPARE):
     """Live words for the voice in use; None when there is no key for them. spare: Groq requests a minute they leave free."""
     if (p := pro()) and p.key() and (live := p.live_words()):
         return live
-    return GroqLive(spare) if os.environ.get("GROQ_API_KEY") else None
+    # Only when Groq hears first: its live words asked every 4 s and used up the free limit (429s, 2026-12-20).
+    return GroqLive(spare) if os.environ.get("GROQ_API_KEY") and os.environ.get("STT_FIRST", "local") == "groq" else None
 
 
 class Claps:
@@ -1616,7 +1627,7 @@ class Ears:
             emit("error", message=f"No Smart Turn, so the full pause: {e}")
         self.vad_boost = float(os.environ.get("VAD_BOOST") or 1)  # the wake word and speech to text cope without it
         self.tts = Kokoro.from_session(kokoro_session(), str(MODELS / KOKORO[1]))  # also the fallback for the pro voice
-        ears = "pro" if (p := pro()) and p.key() else "Groq"
+        ears = "pro" if (p := pro()) and p.key() else "Groq" if os.environ.get("STT_FIRST") == "groq" else "local"
         emit("status", text=f"Voice: {ears} ears and {voice_key().partition('_')[0]}")
         emit("status", text=f"Kokoro on the {'GPU' if 'CUDA' in self.tts.sess.get_providers()[0] else 'CPU'}")
         # A silent file in sounds/local mutes that cue for good, so the log says which: on 2026-11-13 the heard and done
@@ -1774,7 +1785,7 @@ class Ears:
         self.next_name = now + NAME_EVERY
         clip = np.concatenate(list(self.recent))
         try:
-            said = transcribe(clip, NAME_TIMEOUT)
+            said = transcribe(clip, NAME_TIMEOUT, name=True)
         except Exception as e:
             emit("status", text=f"Name first not checked: {e}")
             return False
