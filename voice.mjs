@@ -557,6 +557,7 @@ function startEars() {
       }
     }
     else if (e.event === 'held') (held.push(e.text), log(`held for after the call: ${e.text}`))
+    else if (e.event === 'ears') log(`heard (${e.kind}): "${e.text}"${e.why ? ` DROPPED: ${e.why}` : ''}`)
     else if (e.event === 'peak') log(`wake peak: ${e.word} ${e.score} level ${e.level}`)
     else if (e.event === 'cut_off' || e.event === 'lost') {
       log(`listener ${e.event}: ${e.text}`)

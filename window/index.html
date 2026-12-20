@@ -924,6 +924,7 @@ void main() {
     held: e => add('note', `Held for after your call: ${e.text}`, e.at),
     queued: () => $('detail').textContent = 'Line waiting',
     peak: e => { if (e.score < 0.5) $('detail').textContent = `Last try ${e.score}` },
+    ears: e => { if (e.kind === 'wake' || e.why) add('note', `Heard ${e.kind === 'wake' ? 'at the wake word' : 'in the request'}: \u201c${e.text || '(no words)'}\u201d${e.why ? ` \u2192 dropped, ${e.why}` : ''}`, e.at) },
     status: e => { if (/^Voice:|^Using |now on /.test(e.text)) add('note', e.text, e.at) },
     caption: e => {
       if (!e.looking) return add('note', e.text, e.at)

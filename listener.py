@@ -1740,6 +1740,7 @@ class Ears:
             if self.need_name:
                 clip = np.concatenate(list(self.recent))
                 named, said = name_check(clip)
+                emit("ears", kind="wake", text=said.strip(), why="" if named else "no Jarvis in it")  # what it heard, for the window and log
                 if not named:  # no sound, no pause: to the user, nothing happened
                     emit("status", text="The wake word fired, but its words had no Jarvis: ignored")
                     if not sure:  # staying quiet: other people may be on the clip
@@ -2053,6 +2054,9 @@ class Ears:
                 rejected, text = True, ""
                 emit("caption", text=f"That didn't sound like you (voice match {score:.2f}), so nothing was sent. "
                                      "If it was you, say it again, or send it anyway with POST /resend-last.")
+        if clip is not None:  # exactly what the ears heard; the window shows it when it was dropped, the log always
+            emit("ears", kind="request", text=transcript.strip(),
+                 why="" if text else "another voice" if rejected else "no request in it")
         if clip is not None and woke and not sure:  # staying quiet: other people may be on the clip
             keep_clip(clip, transcript, text, *woke)
         if text and story_asked(text):  # by the wake word or in a follow-up window; never mid-story (story_chunk has it)
