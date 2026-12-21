@@ -23,6 +23,17 @@ export function isLooking(text) {
     /\b(are you there|you there|you still there|can you hear|do you hear|hear me|anyone there|you listening|andyan ka|nandyan ka|nandiyan ka|naririnig mo)\b/.test(said))
 }
 
+// "Hey Duet", "open Duet", "Jarvis duet off": 'call' (the Claude app's Duet voice call), 'on' or 'off' (the switch for it), or ''.
+// "do it" and its like count only after a "hey": a bare "do it" is an answer to the orch.
+export function duetCommand(text) {
+  const said = text.toLowerCase().replace(/[^\w\s']/g, ' ').replace(/\s+/g, ' ').trim()
+  const set = said.match(/^(?:(?:hey|hi|okay|ok) )?(?:(?:jarvis|jv) )?duet (on|off)$/)
+  if (set) return set[1]
+  const lead = '(?:(?:hey|hi|hay|okay|ok|please|jarvis|can you|could you|open|call|start|launch|talk to|talk with|the|claude) )*'
+  return new RegExp(`^${lead}(?:duet|duett|duette|dewet)(?: (?:app|call|voice|chat))?(?: please)?$`).test(said) ||
+    /^(?:hey|hi|hay) (?:jarvis )?(?:do it|dew it|doo it|do eat|dewit)$/.test(said) ? 'call' : ''
+}
+
 // Too long to be a cut-off fragment: never "Say that again?", the boss decides.
 export const isLong = text => text.trim().split(/\s+/).length >= 6
 

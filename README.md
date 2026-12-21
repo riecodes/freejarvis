@@ -204,6 +204,15 @@ it without the mic: `curl -d "status" http://127.0.0.1:8790/heard`.
 Every request Jarvis gets ends with the board in parentheses (this PC's sessions and the newest progress lines), so
 it can answer without a lookup of its own.
 
+## Hey Duet (Windows, optional)
+
+"Hey Duet" (or "Hey Jarvis, Duet", "open Duet") brings the Claude desktop app to the front, opens its Duet page and presses
+Talk with Claude, using Windows UI Automation (`gui.ps1 duet call`). While the call is live the mic is closed, so Jarvis and
+Duet do not talk over each other; it opens again when the call's Cancel button has been gone for two checks (4 s apart), or
+when you say "jarvis on". "Jarvis duet off" (or "jv duet off", or the DUET setting in the window) turns it off: the phrase then
+goes on to the orch as any other words. The wake model only knows "Hey Jarvis", so a bare "Hey Duet" is heard only when the
+mic scores it above the name-first floor; "Hey Jarvis, Duet" always works. `gui.ps1 duet state` prints live or idle.
+
 ## Simple commands on this PC (optional, free)
 
 Jarvis answers everything with a turn of a Claude Code session, which takes a few seconds and counts against your plan.

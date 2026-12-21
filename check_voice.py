@@ -2074,7 +2074,10 @@ def main() -> None:
 
     subprocess.run(["node", "--input-type=module", "-e", """
         import assert from 'node:assert'
-        import { asksForHeld as a, asksSomething as q, isAnswer as n, isLong as l, isLooking as k, verbFor as v } from './rules.mjs'
+        import { asksForHeld as a, asksSomething as q, duetCommand as d, isAnswer as n, isLong as l, isLooking as k, verbFor as v } from './rules.mjs'
+        for (const t of ['Hey Duet.', 'duet', 'Open Duet', 'Hey Jarvis, Duet', 'hey duett', 'Hey, do it.']) assert.equal(d(t), 'call', t)
+        for (const [t, on] of [['Duet on', 'on'], ['Jarvis duet off.', 'off'], ['jv duet on', 'on']]) assert.equal(d(t), on, t)
+        for (const t of ['do it', 'Okay, do it.', 'duet is nice', 'Hey Jarvis', 'Open the terminal']) assert.equal(d(t), '', t)
         for (const t of ['Hello?', 'Hello, hello.', 'Hi Jarvis', 'Are you there?', 'Hello? Are you there, Jarvis?',
           'Can you hear me?', 'Andyan ka ba?', 'Jarvis, are you still there?'])
           assert(k(t), t)
@@ -2103,6 +2106,9 @@ def main() -> None:
         for (const t of ['Update the README please.', 'Yes.', "What's the update on the dentaria deploy today please?"])
           assert(!a(t), t)
     """], cwd=HERE, check=True)
+
+    assert all(listener.wants_duet(t) for t in ("Hey Duet.", "duet", "Hey, do it.", "hey duette"))
+    assert not any(listener.wants_duet(t) for t in ("do it", "Hey Jarvis", "duet is really nice to sing", "hey there"))
 
     assert listener.in_call() in (True, False)
     errors = []

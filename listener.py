@@ -270,6 +270,9 @@ NEAR_MISS = 0.12  # a peak from here up to the threshold gets the near-miss tick
 NAME_FLOOR, NAME_EVERY = 0.1, 2.0
 OPENERS = r"(hey|hi|hay|okay|ok|yo|oy|uy|uh|um|so)"
 NAME_FIRST = re.compile(rf"^\W*({OPENERS}\W+)?(jarvis|jervis)\b", re.IGNORECASE)
+# "Hey Duet" (voice.mjs opens the Duet call): the wake model doesn't know it, so it is heard only when a try scores above
+# NAME_FLOOR or Jarvis's wake word fires. "do it" and its like count only after a "hey".
+DUET_FIRST = re.compile(r"^\W*(duet|duett?e?|dewet|(hey|hi|hay)\W+(duet|duett?e?|dewet|do it|dew it|doo it|do eat))\b", re.IGNORECASE)
 # CLAP=on: a double clap wakes it too, the way the name does, also in a call or over a video: it's never said in
 # passing. Judged on the sound's top (each sample less the one before), where a room's low hum drops out: on the PD100X
 # with a fan's hum (2026-11-04) the room ran RMS 190, so the old bar of 12 times the room was 2300 and real claps, peaking
@@ -731,6 +734,11 @@ def load_env() -> None:
 
 
 NAMES = r"(jarvis|jervis)"
+
+
+def wants_duet(said: str) -> bool:
+    """"Hey Duet" on its own: a short line, so "duet is nice" in a conversation doesn't open the call."""
+    return bool(DUET_FIRST.search(said)) and len(said.split()) <= 4
 
 
 def strip_wake(text: str) -> str:
@@ -1741,6 +1749,9 @@ class Ears:
                 clip = np.concatenate(list(self.recent))
                 named, said = name_check(clip)
                 emit("ears", kind="wake", text=said.strip(), why="" if named else "no Jarvis in it")  # what it heard, for the window and log
+                if not named and wants_duet(said):  # no wake, no greeting: the router opens the Duet call
+                    emit("duet", text=said.strip())
+                    return self.wait_for_wake(keep=True)
                 if not named:  # no sound, no pause: to the user, nothing happened
                     emit("status", text="The wake word fired, but its words had no Jarvis: ignored")
                     if not sure:  # staying quiet: other people may be on the clip
@@ -1790,6 +1801,9 @@ class Ears:
         except Exception as e:
             emit("status", text=f"Name first not checked: {e}")
             return False
+        if wants_duet(said):
+            emit("duet", text=said.strip())
+            return True
         if not NAME_FIRST.search(said):
             return False
         emit("status", text=f"Woke on its name first ({peak:.2f}): {said}")

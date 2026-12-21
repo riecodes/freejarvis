@@ -16,7 +16,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { goalOf, guide } from './guide.mjs'
 import { fast, warm } from './local.mjs'
-import { AGES, ageWords, asksForHeld, asksSomething, asksWaiting, asksYesNo, bankFile, claimAt, leadFor, midTitle, withTitle, isAnswer, isFiller, isLong, isLooking, latestLines, matchLine, shortlist, verbFor, waitingWords, withFacts, yesNoLead } from './rules.mjs'
+import { AGES, ageWords, asksForHeld, duetCommand, asksSomething, asksWaiting, asksYesNo, bankFile, claimAt, leadFor, midTitle, withTitle, isAnswer, isFiller, isLong, isLooking, latestLines, matchLine, shortlist, verbFor, waitingWords, withFacts, yesNoLead } from './rules.mjs'
 
 const HERE = fileURLToPath(new URL('.', import.meta.url))
 const PORT = Number(process.env.VOICE_PORT || 8790)
@@ -285,8 +285,37 @@ const justSaid = () => (Date.now() - lastSaidAt < FOLLOW_UP ? lastSaid : '')
 const ASKED_AGAIN = 10 * 60_000
 const bankSaid = new Map()  // topic -> when its bank line was spoken
 
+// Duet, the Claude app's voice call (gui.ps1 duet): "Hey Duet" opens it, and the mic stays closed while it is live so the two
+// do not talk over each other. "jarvis duet on/off" is the DUET setting (.env, default on); off, the phrase goes on to the orch.
+const gui = (...args) => new Promise(resolve => execFile('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+  join(HERE, 'gui.ps1'), ...args], { timeout: 45_000, windowsHide: true }, (err, out) => resolve(String(out || err?.message || '').trim())))
+let duetTimer = null
+const duetOver = (reopen = true) => {
+  if (!duetTimer) return
+  clearInterval(duetTimer)
+  duetTimer = null
+  if (reopen && !mic && !heldElsewhere) (mic = true, claim(), ears.stdin.write('on\n'), log('duet: call over, mic on'))
+}
+async function duetCall() {
+  if (duetTimer) return answer('The Duet call is already on.')
+  answer('Opening Duet, sir.')
+  const out = await gui('duet', 'call')
+  log(`duet: ${out}`)
+  if (!/^(called|already)$/m.test(out)) return answer("I couldn't start the Duet call. Check the Claude app.")
+  const wasOn = mic
+  if (mic) (mic = false, ears.stdin.write('off\n'))
+  let idle = 0
+  duetTimer = setInterval(async () => {  // the call is over once its Cancel button has been gone for two checks
+    idle = (await gui('duet', 'state')) === 'live' ? 0 : idle + 1
+    if (idle >= 2) duetOver(wasOn)
+  }, 4000)
+}
+
 async function route(text) {
   log(`heard (mic): ${text}`)
+  const duet = duetCommand(text)
+  if (duet === 'on' || duet === 'off') return (saveSetting('DUET', duet), answer(`Hey Duet is ${duet}, sir.`))
+  if (duet === 'call' && env.DUET !== 'off') return duetCall()
   if (held.length && asksForHeld(text)) return answer(held.splice(0).join(' '))
   if (justSaid() && !asksSomething(justSaid()) && isFiller(text)) return show('nothing', {})
   if (isLooking(text)) {
@@ -557,6 +586,7 @@ function startEars() {
       }
     }
     else if (e.event === 'held') (held.push(e.text), log(`held for after the call: ${e.text}`))
+    else if (e.event === 'duet') { if (env.DUET !== 'off') route(e.text).catch(err => log(`duet: ${err.message}`)) }  // "Hey Duet" heard on its own
     else if (e.event === 'ears') log(`heard (${e.kind}): "${e.text}"${e.why ? ` DROPPED: ${e.why}` : ''}`)
     else if (e.event === 'peak') log(`wake peak: ${e.word} ${e.score} level ${e.level}`)
     else if (e.event === 'cut_off' || e.event === 'lost') {
@@ -661,6 +691,7 @@ const SETTINGS = [
   { key: 'FOLLOWUP_SECONDS', label: 'Listening window', min: 0, max: 120, fallback: '8' },
   { key: 'CLOSING_CUT', label: 'Send when you sound done', options: ['on', 'off'] },
   { key: 'FAST_END', label: 'Send when your words are whole', options: ['on', 'off'], fallback: 'off' },
+  { key: 'DUET', label: 'Hey Duet opens the Duet call', options: ['on', 'off'] },  // gui.ps1 duet
   { key: 'LOCAL', label: 'Simple commands on this PC', options: ['on', 'off'] },  // local.mjs, with Gemma on Ollama
   { key: 'REMINDERS', label: 'Reminders', options: ['on', 'off'] },
   { key: 'HIDE_FROM_SHARES', label: 'Hide from screen shares', options: ['on', 'off'], fallback: 'off' },  // read by window/main.cjs
@@ -754,6 +785,7 @@ const server = createServer((req, res) => {
       else saveSetting('ONBOARDED', '1')
     } else if (req.url === '/mic' && /^(on|off)$/.test(text)) {
       mic = text === 'on'
+      duetOver(false)  // "jarvis on" or the window: the user has it back, whatever the call is doing
       if (mic) (claim(), heldElsewhere = '')
       log(`mic ${text}`)
       ears.stdin.write(`${text}\n`)

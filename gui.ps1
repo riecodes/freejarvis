@@ -12,6 +12,8 @@
 #   gui.ps1 press <name> [@ <title>]    press the control with that name (exact, else the first containing it)
 #   gui.ps1 find <name> [@ <title>]     that control's rect as JSON, for the show-me overlay
 #   gui.ps1 media <play|next|prev|stop|mute|up|down>   media and volume keys
+#   gui.ps1 duet <call|state>              the Claude app's Duet voice call: call opens Duet and presses "Talk with Claude"
+#                                          (prints called, already, or what went wrong); state prints live or idle
 #   gui.ps1 watch                          until stopped, a line "click <x> <y>" for every left click, anywhere
 # Without @ <title> they look in the window in front.
 param([Parameter(Mandatory)][string]$Command, [Parameter(ValueFromRemainingArguments)][string[]]$Rest)
@@ -104,6 +106,28 @@ function Target([string]$Text) {
     $h, $e
 }
 
+# The Claude desktop app's window: the first visible titled window of a process named claude.
+function ClaudeApp {
+    foreach ($h in [Gui]::Windows()) {
+        $id = 0; [Gui]::GetWindowThreadProcessId($h, [ref]$id) | Out-Null
+        if ((Get-Process -Id $id -ErrorAction SilentlyContinue).ProcessName -eq 'claude') { return $h }
+    }
+}
+# One control by its exact name (FindFirst stops at the first hit, so it is quick on the big Electron page).
+function ByName($h, [string]$Name) {
+    $AE::FromHandle($h).FindFirst([System.Windows.Automation.TreeScope]::Descendants,
+        (New-Object System.Windows.Automation.PropertyCondition $AE::NameProperty, $Name))
+}
+function Push($h, $e) {
+    $p = $null
+    if ($e.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { $p.Invoke(); return }
+    [Gui]::Front($h) | Out-Null
+    $x, $y, $w, $ht = Rect $e; [Gui]::Click($x + [int]($w / 2), $y + [int]($ht / 2))
+}
+function Wait-For($h, [string]$Name, [int]$Seconds) {
+    for ($t = 0; $t -lt $Seconds * 4; $t++) { $e = ByName $h $Name; if ($e) { return $e }; Start-Sleep -Milliseconds 250 }
+}
+
 $text = $Rest -join ' '
 switch ($Command) {
     'shot' {
@@ -179,6 +203,33 @@ switch ($Command) {
         # One tap of volume moves 2 of 100; up and down tap five times.
         1..$(if ($text -in 'up', 'down') { 5 } else { 1 }) | ForEach-Object { [Gui]::Key($vk) }
         "Sent $text."
+    }
+    'duet' {
+        $h = ClaudeApp
+        if (-not $h) { "The Claude app is not open."; exit 1 }
+        $live = ByName $h 'Cancel conversation'  # shown only while a voice call is on
+        if ($Rest[0] -eq 'state') { if ($live) { 'live' } else { 'idle' }; break }
+        if ($live) { 'already'; break }
+        [Gui]::Front($h) | Out-Null
+        # Duet is a page of the Claude mode, and "Back to Claude" is on it only.
+        if (-not (ByName $h 'Back to Claude')) {
+            if (-not (ByName $h 'Claude Duet')) {
+                $mode = Controls $h | Where-Object { (Kind $_) -eq 'RadioButton' -and $_.Current.Name -like 'Claude*' } | Select-Object -First 1
+                if ($mode) { Push $h $mode }
+            }
+            $link = Wait-For $h 'Claude Duet' 4
+            if ($link) { Push $h $link }
+            Wait-For $h 'Back to Claude' 5 | Out-Null
+        }
+        $talk = ByName $h 'Talk with Claude'
+        if (-not $talk -or -not (ByName $h 'Back to Claude')) {
+            $seen = Controls $h | Where-Object { (Kind $_) -eq 'Button' -and $_.Current.Name -notmatch 'More|Mark as done|Remote Control' } |
+                Select-Object -First 14 | ForEach-Object { $_.Current.Name.Trim().Substring(0, [Math]::Min(30, $_.Current.Name.Trim().Length)) }
+            "No Duet voice button. Buttons seen: $($seen -join '; ')"; exit 1
+        }
+        Push $h $talk
+        if (Wait-For $h 'Cancel conversation' 10) { 'called' }
+        else { "Pressed Talk with Claude, but no call showed up: a sign-in or permission prompt may be open."; exit 1 }
     }
     'watch' {
         # Polled, like Nus's probe: a low-level mouse hook would need a message loop in this script.
