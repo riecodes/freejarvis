@@ -636,6 +636,18 @@ def turn_first() -> None:
             e.flush()
     assert [t for t, _ in played] == ["Sir, the vlog is rendering.", "Sir, older news from the orch.", "Sir, the draft is ready."], played
     assert not played[0][1].get("carry_on") and played[1][1].get("carry_on") and not played[2][1].get("carry_on")
+    # Room talk with no wake word holds a line back, but opens no window after it.
+    e, played = ears(), []
+    e.say = lambda text, **how: played.append((text, how))
+    e.followup, e.listen_all = 8, False
+    e.wait_for_wake()
+    e.last_speech = e.queue_since = time.monotonic()
+    with mock.patch.object(listener, "emit"), mock.patch.object(listener.Ears, "prepare", lambda self, text: None):
+        e.line("Sir, the sound mix is ready.", asked=False, window=False)
+        assert e.user_turn() and e.queue
+        e.last_speech -= listener.SPOKE_WAIT + 1
+        e.flush()
+    assert [t for t, _ in played] == ["Sir, the sound mix is ready."] and not played[0][1].get("carry_on"), played
     # Nothing said after the wake word: the reminder comes when the window closes.
     e, played = ears(), []
     e.say = lambda text, **how: played.append(text)
@@ -2130,6 +2142,11 @@ def main() -> None:
         with mock.patch.object(listener, "local_model", lambda: Fake(plain)):
             said = " ".join(s["text"] for s in listener.local_json(clip, name=True)["segments"])
         assert bool(re.search(rf"\b{listener.NAMES}\b", said, re.IGNORECASE)) == named, (plain, said)
+    # A weak try (name-first) needs the name in the no-prompt pass: a lone "you" is not it.
+    for plain, named in (("you", False), ("Hey", False), ("Hey Jarvis.", True), ("Hey Travis", True)):
+        with mock.patch.object(listener, "local_model", lambda: Fake(plain)):
+            said = " ".join(s["text"] for s in listener.local_json(clip, name=2)["segments"])
+        assert bool(re.search(rf"\b{listener.NAMES}\b", said, re.IGNORECASE)) == (named and "Travis" not in plain) or (named and "Travis" in plain and "Jarvis" in said), (plain, said)
 
     assert listener.in_call() in (True, False)
     errors = []

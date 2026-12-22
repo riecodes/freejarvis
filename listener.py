@@ -1234,11 +1234,12 @@ def local_json(clip: np.ndarray, timeout: int = 600, name: bool = False) -> dict
     if name and re.search(rf"\b{NAMES}\b", " ".join(s.text for s in segs), re.IGNORECASE):
         # The prompt is what Whisper hands back for room talk: "Hey Jarvis." on 29 name-first wakes in a day (2026-12-22), the
         # user calling none of them. So a hit is heard again with no prompt, and four words or more with none like the name
-        # stand as what was said.
+        # stand as what was said. name == 2 (a weak try, no wake score behind it): the name must be in them, since a lone
+        # "you" came out of the 19:11 false wake, so one short word is not enough.
         plain = list(model.transcribe(audio, language="en", beam_size=1, temperature=0.0, word_timestamps=True,
                                       condition_on_previous_text=False)[0])
         said = " ".join(s.text for s in plain)
-        if len(said.split()) >= 4 and not re.search(r"\b(jarvis|jervis|travis|service|jarvas|jarvus|gervis)\b", said, re.IGNORECASE):
+        if not re.search(r"\b(jarvis|jervis|travis|service|jarvas|jarvus|gervis)\b", said, re.IGNORECASE) and (name == 2 or len(said.split()) >= 4):
             segs = plain
     return {"language": lang,
             "segments": [{"text": s.text, "avg_logprob": s.avg_logprob, "compression_ratio": s.compression_ratio,
@@ -1584,7 +1585,7 @@ class Ears:
             text, listen = coming_back
             self.last_speech = time.monotonic()
             emit("cut_off", text=text)
-            self.line(text, asked=listen, hold=True, window=listen, toast=False)
+            self.line(text, asked=listen, hold=True, window=listen, toast=False, carry_on=True)  # it came back blind: they may be mid-sentence
 
     def resend(self) -> None:
         """POST /resend-last: the newest utterance kept, sent again as a request. Heard again if it never was (lost)."""
@@ -1806,7 +1807,7 @@ class Ears:
         self.next_name = now + NAME_EVERY
         clip = np.concatenate(list(self.recent))
         try:
-            said = transcribe(clip, NAME_TIMEOUT, name=True)
+            said = transcribe(clip, NAME_TIMEOUT, name=2)  # 2: strict, see local_json
         except Exception as e:
             emit("status", text=f"Name first not checked: {e}")
             return False
@@ -2293,7 +2294,9 @@ class Ears:
             self.queue_since = time.monotonic()
         if how.get("lead"):
             how["since"] = self.heard_at
-        if not first and self.user_turn():
+        # Only a turn that is theirs (a recording, a window, a request being routed), not room talk heard in wake mode: a line
+        # held for that opened a 20 s window, and the talk went on as a request (2026-12-22, 19:14, no wake before it).
+        if not first and self.user_turn() and (time.monotonic() < self.routing_until or self.on_chunk != self.wake_chunk):
             how["carry_on"] = True
         self.queue.insert(sum(1 for _, h in self.queue if h.get("first")) if first else len(self.queue), (text, {**how, **({"first": True} if first else {})}))
         if self.user_turn():
