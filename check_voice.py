@@ -1027,10 +1027,12 @@ def talk_over() -> None:
 def cut_off() -> None:
     """Back from a stop, or a request lost: says so with where it lost the thread, not in a call, and quiet moments only."""
     now = 1_000_000.0
-    state = {"at": now - 8, "phase": "idle", "heard": "remove the interview.", "heard_at": now - 60}
+    state = {"at": now - 8, "phase": "window", "heard": "remove the interview.", "heard_at": now - 60}
     line = listener.cut_off_line
-    assert line(state, "a restart", now, "Sir") == ("Sorry sir, I got cut off by a restart. Last I heard: remove the interview.", False)
-    assert line({**state, "phase": "window"}, "", now)[1] is True
+    assert line({**state, "phase": "idle"}, "a restart", now, "Sir") == ("", False)  # idle: no request was cut off (2026-12-22: the apology opened a window, room talk became a request)
+    said, listen = line({**state, "phase": "story"}, "a restart", now, "Sir")
+    assert said.startswith("Sorry sir, I got cut off by a restart. Story mode stopped.") and "Last I heard: remove the interview." in said and not listen
+    assert line(state, "", now)[1] is True
     said, listen = line({**state, "phase": "talking"}, "", now)
     assert listen and "I lost what you were just saying" in said and said.endswith("Go ahead.")
     assert line({**state, "clean": True}, "", now)[0] == "" and line({}, "", now)[0] == ""
@@ -1068,7 +1070,7 @@ def cut_off() -> None:
             back.say_cut_off()
             (text, how), = back.queue
             assert "cut off by a crash" in text and "Last I heard: open the door." in text
-            assert how == {"asked": True, "hold": True, "window": True, "toast": False, "carry_on": True}  # it waited for them
+            assert how == {"asked": True, "hold": True, "window": True, "toast": False}  # a window only through a real cut-off, never carry_on
             assert ("cut_off", {"text": text}) in events and back.user_turn()  # it listens first, in case they're talking
             back.say_cut_off()
             assert len(back.queue) == 1  # once

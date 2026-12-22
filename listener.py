@@ -820,8 +820,8 @@ def last_heard(heard: str, heard_at: float, now: float) -> str:
 
 def cut_off_line(state: dict, why: str, now: float, title: str = "") -> tuple[str, bool]:
     """What to say on coming back from `state`, the file a stopped listener left, and whether to listen again after it.
-    Nothing after a clean quit or a long time off: that's a fresh start."""
-    if not state or state.get("clean") or now - state.get("at", 0) > CUT_RECENT:
+    Nothing after a clean quit, a long time off, or a stop while idle: only a request, a window or a story was really cut off."""
+    if not state or state.get("clean") or now - state.get("at", 0) > CUT_RECENT or state.get("phase") not in ("talking", "window", "story"):
         return "", False
     phase = state.get("phase")
     parts = [f"{sorry(title)} I got cut off{f' by {why}' if why else ''}."]
@@ -1593,7 +1593,7 @@ class Ears:
             text, listen = coming_back
             self.last_speech = time.monotonic()
             emit("cut_off", text=text)
-            self.line(text, asked=listen, hold=True, window=listen, toast=False, carry_on=True)  # it came back blind: they may be mid-sentence
+            self.line(text, asked=listen, hold=True, window=listen, toast=False)  # only a real cut-off listens again (listen), never room talk
 
     def resend(self) -> None:
         """POST /resend-last: the newest utterance kept, sent again as a request. Heard again if it never was (lost)."""
@@ -1777,6 +1777,8 @@ class Ears:
                     self.wait_for_wake(keep=True)  # keep: a video paused for an earlier request stays paused
                     self.tried(stray=True)
                     return
+                if not sure:  # a wake that passed the name check too: kept for replays, same retention
+                    keep_clip(clip, said, "", score, level)
             self.wake(fired, score, level, sure, list(self.recent)[-PRE_ROLL:])
         elif score >= PEAK_FLOOR:
             if score > self.peak:
