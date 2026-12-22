@@ -2142,6 +2142,16 @@ def main() -> None:
         with mock.patch.object(listener, "local_model", lambda: Fake(plain)):
             said = " ".join(s["text"] for s in listener.local_json(clip, name=True)["segments"])
         assert bool(re.search(rf"\b{listener.NAMES}\b", said, re.IGNORECASE)) == named, (plain, said)
+    # A Whisper loop (compression ratio far over 2.4, the same segment again and again) is not words.
+    class Loop(Fake):
+        def transcribe(self, audio, initial_prompt=None, **kw):
+            loop = Word("I'm going to go to the next day.")
+            loop.compression_ratio = 8.65
+            return iter([Word("What's next?"), loop, loop, Word("What's next?")]), mock.Mock(language="en", all_language_probs=[])
+
+    with mock.patch.object(listener, "local_model", lambda: Loop("")):
+        said = [s["text"] for s in listener.local_json(clip)["segments"]]
+    assert said == ["What's next?"], said
     # A weak try (name-first) needs the name in the no-prompt pass: a lone "you" is not it.
     for plain, named in (("you", False), ("Hey", False), ("Hey Jarvis.", True), ("Hey Travis", True)):
         with mock.patch.object(listener, "local_model", lambda: Fake(plain)):

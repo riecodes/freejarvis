@@ -748,11 +748,12 @@ def strip_wake(text: str) -> str:
     return re.sub(rf"\b(hey|hi|hay|okay|ok)\W+{NAMES}\b\W*", "", text, flags=re.IGNORECASE).strip()
 
 
-def name_check(clip: np.ndarray) -> tuple[bool, str]:
+def name_check(clip: np.ndarray, score: float = 1.0) -> tuple[bool, str]:
     """The wake word model fires on sounds like it: a bare "hey" at 0.26 on the real mic, "Hey Travis" up to 0.94 in a test
     voice. So speech to text must hear the name too. If it can't answer, wake: a lost request is worse than a false wake."""
     try:
-        said = transcribe(clip, NAME_TIMEOUT, name=True)
+        # A score under 0.6 is weak (WAKE_THRESHOLD is 0.25 here, and false wakes score 0.25 to 0.4): strict, see local_json.
+        said = transcribe(clip, NAME_TIMEOUT, name=True if score >= 0.6 else 2)
     except Exception as e:
         emit("status", text=f"Couldn't check the wake word's words, so waking anyway: {e}")
         return True, ""
@@ -1230,7 +1231,14 @@ def local_json(clip: np.ndarray, timeout: int = 600, name: bool = False) -> dict
         lang = max(STT_LANGS, key=lambda l: probs.get(l, 0))
         segs, _ = model.transcribe(audio, language=lang, initial_prompt=VOCAB, beam_size=1, temperature=0.0,
                                    word_timestamps=True, condition_on_previous_text=False)
-    segs = list(segs)
+    # Whisper loops on noise ("I'm going to go to the next day." a dozen times, compression ratio 8.65 at 19:22 on 2026-12-22, and
+    # the loop went to the orch as a request). Speech stays under 2.4, Whisper's own bar; a segment that only repeats the one
+    # before it goes too. temperature=0.0 means Whisper's own retry never runs.
+    kept: list = []
+    for seg in segs:
+        if seg.compression_ratio <= 2.4 and not (kept and seg.text.strip() == kept[-1].text.strip()):
+            kept.append(seg)
+    segs = kept
     if name and re.search(rf"\b{NAMES}\b", " ".join(s.text for s in segs), re.IGNORECASE):
         # The prompt is what Whisper hands back for room talk: "Hey Jarvis." on 29 name-first wakes in a day (2026-12-22), the
         # user calling none of them. So a hit is heard again with no prompt, and four words or more with none like the name
@@ -1757,7 +1765,7 @@ class Ears:
             level, self.peak_level = self.peak_level, 0
             if self.need_name:
                 clip = np.concatenate(list(self.recent))
-                named, said = name_check(clip)
+                named, said = name_check(clip, score)
                 emit("ears", kind="wake", text=said.strip(), why="" if named else "no Jarvis in it")  # what it heard, for the window and log
                 if not named and wants_duet(said):  # no wake, no greeting: the router opens the Duet call
                     emit("duet", text=said.strip())
