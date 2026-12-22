@@ -1231,6 +1231,15 @@ def local_json(clip: np.ndarray, timeout: int = 600, name: bool = False) -> dict
         segs, _ = model.transcribe(audio, language=lang, initial_prompt=VOCAB, beam_size=1, temperature=0.0,
                                    word_timestamps=True, condition_on_previous_text=False)
     segs = list(segs)
+    if name and re.search(rf"\b{NAMES}\b", " ".join(s.text for s in segs), re.IGNORECASE):
+        # The prompt is what Whisper hands back for room talk: "Hey Jarvis." on 29 name-first wakes in a day (2026-12-22), the
+        # user calling none of them. So a hit is heard again with no prompt, and four words or more with none like the name
+        # stand as what was said.
+        plain = list(model.transcribe(audio, language="en", beam_size=1, temperature=0.0, word_timestamps=True,
+                                      condition_on_previous_text=False)[0])
+        said = " ".join(s.text for s in plain)
+        if len(said.split()) >= 4 and not re.search(r"\b(jarvis|jervis|travis|service|jarvas|jarvus|gervis)\b", said, re.IGNORECASE):
+            segs = plain
     return {"language": lang,
             "segments": [{"text": s.text, "avg_logprob": s.avg_logprob, "compression_ratio": s.compression_ratio,
                           "no_speech_prob": s.no_speech_prob} for s in segs],
@@ -1807,6 +1816,7 @@ class Ears:
         if not NAME_FIRST.search(said):
             return False
         emit("status", text=f"Woke on its name first ({peak:.2f}): {said}")
+        keep_clip(clip, said, "", peak, level)  # the clip of every such wake, to replay when one is wrong (VOICE_DATA=on)
         self.wake(self.peak_word, peak, level, False, list(self.recent), said)
         return True
 

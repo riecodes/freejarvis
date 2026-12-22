@@ -25,6 +25,7 @@ import time
 from pathlib import Path
 from unittest import mock
 
+import re
 import numpy as np
 
 os.environ["VOICE_DATA"] = "off"  # no check clip lands in the real voice data
@@ -2109,6 +2110,26 @@ def main() -> None:
 
     assert all(listener.wants_duet(t) for t in ("Hey Duet.", "duet", "Hey, do it.", "hey duette"))
     assert not any(listener.wants_duet(t) for t in ("do it", "Hey Jarvis", "duet is really nice to sing", "hey there"))
+
+    # A name-only prompt is handed back for room talk: a hit is heard again with no prompt, and real words stand.
+    class Word:
+        def __init__(self, text):
+            self.text, self.avg_logprob, self.compression_ratio, self.no_speech_prob, self.words = text, -0.3, 1.0, 0.1, []
+
+    class Fake:
+        def __init__(self, plain):
+            self.plain = plain
+
+        def transcribe(self, audio, initial_prompt=None, **kw):
+            info = mock.Mock(language="en", all_language_probs=[])
+            return iter([Word("Hey Jarvis." if initial_prompt else self.plain)]), info
+
+    clip = np.ones(16000, dtype=np.int16) * 500
+    for plain, named in (("I'm not talking to you, bro. What are you doing?", False), ("Hey Jarvis.", True), ("Hey Travis", True),
+                         ("Hey", True), ("Hey, Jarvis, what's up?", True)):
+        with mock.patch.object(listener, "local_model", lambda: Fake(plain)):
+            said = " ".join(s["text"] for s in listener.local_json(clip, name=True)["segments"])
+        assert bool(re.search(rf"\b{listener.NAMES}\b", said, re.IGNORECASE)) == named, (plain, said)
 
     assert listener.in_call() in (True, False)
     errors = []
